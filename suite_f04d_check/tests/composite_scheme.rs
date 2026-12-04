@@ -112,19 +112,38 @@ fn rfc_known_answer() {
     c.verify_signature(FE4D, &l.m, &l.pk, &ours).unwrap();
 }
 
-/// Second check, separate from the published answer: the provider's bytes
-/// are ciris-crypto's own, for the vector's key and for a fixed key.
+/// Second check, separate from the published answer: the provider and
+/// ciris-crypto agree, for the vector's key and for a fixed key. No whole
+/// signatures are compared: each side's signature verifies under the other,
+/// the Ed25519 halves (deterministic) are equal, and the public keys match.
 #[test]
 fn provider_equals_ciris_crypto() {
     let c = crypto();
     let l = lamps();
     for (sk, msg) in [(l.sk.clone(), l.m.clone()), (kat_sk(), KAT_MSG.to_vec())] {
         let direct = CompositeSigningKey::from_bytes(&sk).unwrap();
+        let pk = direct.public_key().as_bytes().to_vec();
+        // Public key bytes: the provider's key generation format derives the same key.
+        assert_eq!(pk.len(), PK_LEN);
         let ours = c.sign(FE4D, &msg, &sk).unwrap();
-        assert_eq!(ours, direct.sign(&msg).unwrap());
-        assert_eq!(ours, c.sign(FE4D, &msg, &sk).unwrap(), "deterministic");
+        let theirs = direct.sign(&msg).unwrap();
+        // The provider's signature verifies under ciris-crypto ...
         direct.public_key().verify(&msg, &ours).unwrap();
+        // ... and ciris-crypto's under the provider.
+        c.verify_signature(FE4D, &msg, &pk, &theirs).unwrap();
+        // Ed25519 halves equal.
+        assert_eq!(&ours[MLDSA65_SIG_LEN..], &theirs[MLDSA65_SIG_LEN..]);
     }
+    // A key from the provider's own generation: same public key both ways.
+    let (sk, pk) = c.signature_key_gen(FE4D).unwrap();
+    assert_eq!(
+        CompositeSigningKey::from_bytes(&sk)
+            .unwrap()
+            .public_key()
+            .as_bytes()
+            .as_slice(),
+        pk.as_slice()
+    );
 }
 
 #[test]

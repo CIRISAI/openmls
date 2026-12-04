@@ -13,6 +13,7 @@ const F04D: Ciphersuite = Ciphersuite::MLS_256_XWING_CHACHA20POLY1305_SHA256_MLD
 const X04D: Ciphersuite = Ciphersuite::MLS_256_XWING_CHACHA20POLY1305_SHA256_Ed25519;
 
 const COMPOSITE_PK_LEN: usize = 1984;
+const ED25519_PK_LEN: usize = 32;
 const COMPOSITE_SIG_LEN: usize = 3373;
 
 /// Capabilities listing the suite: a leaf whose capabilities lack the
@@ -116,16 +117,11 @@ fn say(p: &Party, g: &mut MlsGroup, text: &[u8]) -> MlsMessageOut {
         .unwrap_or_else(|e| panic!("{}: create_message: {e:?}", p.name))
 }
 
-fn assert_composite_leaves(g: &MlsGroup, n: usize) {
+fn assert_leaves(g: &MlsGroup, n: usize, pk_len: usize) {
     let members: Vec<_> = g.members().collect();
     assert_eq!(members.len(), n);
     for m in members {
-        assert_eq!(
-            m.signature_key.len(),
-            COMPOSITE_PK_LEN,
-            "leaf {:?}",
-            m.index
-        );
+        assert_eq!(m.signature_key.len(), pk_len, "leaf {:?}", m.index);
     }
 }
 
@@ -147,38 +143,51 @@ fn provider_supports_both_suites() {
 
 #[test]
 fn three_members_create_add_remove_rejoin() {
-    let a = Party::new("alice", F04D);
-    let b = Party::new("bob", F04D);
-    let c = Party::new("charlie", F04D);
-    assert_eq!(a.signer.public().len(), COMPOSITE_PK_LEN);
+    lifecycle(F04D, COMPOSITE_PK_LEN);
+}
+
+/// The first suite through the patched traits and basic_credential: the
+/// same lifecycle under 0x004D, Ed25519 leaves of 32 bytes.
+#[test]
+fn x004d_three_members_create_add_remove_rejoin() {
+    lifecycle(X04D, ED25519_PK_LEN);
+}
+
+fn lifecycle(cs: Ciphersuite, pk_len: usize) {
+    let a = Party::new("alice", cs);
+    let b = Party::new("bob", cs);
+    let c = Party::new("charlie", cs);
+    assert_eq!(a.signer.public().len(), pk_len);
 
     // Create.
-    let mut ga = a.create_group(F04D);
-    assert_eq!(ga.ciphersuite(), F04D);
-    assert_composite_leaves(&ga, 1);
+    let mut ga = a.create_group(cs);
+    assert_eq!(ga.ciphersuite(), cs);
+    assert_leaves(&ga, 1, pk_len);
 
     // A adds B; B joins from the Welcome.
-    let kp_b = b.key_package(F04D);
-    assert_eq!(kp_b.ciphersuite(), F04D);
+    let kp_b = b.key_package(cs);
+    assert_eq!(kp_b.ciphersuite(), cs);
     let (_commit, welcome, _) = ga
         .add_members(&a.provider, &a.signer, &[kp_b])
         .expect("add bob");
     ga.merge_pending_commit(&a.provider).unwrap();
-    let mut gb = b.join(F04D, &welcome);
+    let mut gb = b.join(cs, &welcome);
 
     // A adds C; B processes the commit; C joins.
-    let kp_c = c.key_package(F04D);
+    let kp_c = c.key_package(cs);
     let (commit, welcome, _) = ga
         .add_members(&a.provider, &a.signer, &[kp_c])
         .expect("add charlie");
-    // The commit's FramedContent carries one composite signature.
-    assert!(commit.tls_serialize_detached().unwrap().len() > COMPOSITE_SIG_LEN);
+    if cs == F04D {
+        // The commit's FramedContent carries one composite signature.
+        assert!(commit.tls_serialize_detached().unwrap().len() > COMPOSITE_SIG_LEN);
+    }
     ga.merge_pending_commit(&a.provider).unwrap();
     assert_eq!(deliver(&b, &mut gb, &commit).unwrap(), None);
-    let mut gc = c.join(F04D, &welcome);
+    let mut gc = c.join(cs, &welcome);
 
     for g in [&ga, &gb, &gc] {
-        assert_composite_leaves(g, 3);
+        assert_leaves(g, 3, pk_len);
         assert_eq!(g.epoch(), ga.epoch());
     }
 
@@ -203,7 +212,7 @@ fn three_members_create_add_remove_rejoin() {
     deliver(&b, &mut gb, &commit).expect("bob processes his removal");
     assert!(!gb.is_active(), "bob's group is inactive after removal");
     for g in [&ga, &gc] {
-        assert_composite_leaves(g, 2);
+        assert_leaves(g, 2, pk_len);
     }
 
     // The next epoch excludes B.
@@ -216,15 +225,15 @@ fn three_members_create_add_remove_rejoin() {
 
     // B rejoins: drops the old state, offers a fresh KeyPackage, C re-adds.
     gb.delete(b.provider.storage()).unwrap();
-    let kp_b2 = b.key_package(F04D);
+    let kp_b2 = b.key_package(cs);
     let (commit, welcome, _) = gc
         .add_members(&c.provider, &c.signer, &[kp_b2])
         .expect("re-add bob");
     gc.merge_pending_commit(&c.provider).unwrap();
     deliver(&a, &mut ga, &commit).expect("alice processes the re-add");
-    let mut gb = b.join(F04D, &welcome);
+    let mut gb = b.join(cs, &welcome);
     for g in [&ga, &gb, &gc] {
-        assert_composite_leaves(g, 3);
+        assert_leaves(g, 3, pk_len);
         assert_eq!(g.epoch(), ga.epoch());
     }
     let m = say(&b, &mut gb, b"bob is back");
