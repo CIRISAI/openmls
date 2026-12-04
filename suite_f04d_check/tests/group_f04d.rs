@@ -63,10 +63,13 @@ impl Party {
 
     fn join(&self, cs: Ciphersuite, welcome: &MlsMessageOut) -> MlsGroup {
         let welcome =
-            MlsMessageIn::tls_deserialize_exact(welcome.tls_serialize_detached().unwrap())
+            match MlsMessageIn::tls_deserialize_exact(welcome.tls_serialize_detached().unwrap())
                 .unwrap()
-                .into_welcome()
-                .expect("a Welcome");
+                .extract()
+            {
+                MlsMessageBodyIn::Welcome(w) => w,
+                other => panic!("not a Welcome: {other:?}"),
+            };
         StagedWelcome::new_from_welcome(
             &self.provider,
             create_config(cs).join_config(),

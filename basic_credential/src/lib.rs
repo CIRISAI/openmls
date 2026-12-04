@@ -57,6 +57,14 @@ impl Signer for SignatureKeyPair {
                 let signature = k.sign(payload);
                 Ok(signature.to_bytes().into())
             }
+            SignatureScheme::MLDSA65_ED25519 => {
+                // private = mldsaSeed(32) || ed25519Seed(32); the signature is
+                // mldsaSig || ed25519Sig (3373 bytes), over ciris-crypto's
+                // composite representative of `payload`.
+                let k = ciris_crypto::composite::CompositeSigningKey::from_bytes(&self.private)
+                    .map_err(|_| SignerError::SigningError)?;
+                k.sign(payload).map_err(|_| SignerError::SigningError)
+            }
             _ => Err(SignerError::SigningError),
         }
     }
@@ -90,6 +98,15 @@ impl SignatureKeyPair {
                 let sk = ed25519_dalek::SigningKey::generate(&mut OsRng);
                 let pk = sk.verifying_key().to_bytes().into();
                 (sk.to_bytes().into(), pk)
+            }
+            SignatureScheme::MLDSA65_ED25519 => {
+                use rand::RngCore;
+                let mut seeds = vec![0u8; ciris_crypto::composite::SECRET_KEY_LEN];
+                OsRng.fill_bytes(&mut seeds);
+                let k = ciris_crypto::composite::CompositeSigningKey::from_bytes(&seeds)
+                    .map_err(|_| CryptoError::CryptoLibraryError)?;
+                let pk = k.public_key().as_bytes().to_vec();
+                (seeds, pk)
             }
             _ => return Err(CryptoError::UnsupportedSignatureScheme),
         };

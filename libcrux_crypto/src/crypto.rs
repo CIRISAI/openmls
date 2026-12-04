@@ -30,6 +30,64 @@ impl CryptoProvider {
     }
 }
 
+impl CryptoProvider {
+    /// A fresh composite key pair: 64 bytes from the provider RNG (the
+    /// ML-DSA-65 seed, then the Ed25519 seed) and the 1984-byte public key
+    /// ciris-crypto derives from them.
+    fn composite_key_gen(&self) -> Result<(Vec<u8>, Vec<u8>), CryptoError> {
+        let mut sk = vec![0u8; composite::SECRET_KEY_LEN];
+        self.rng
+            .lock()
+            .map_err(|_| CryptoError::CryptoLibraryError)?
+            .try_fill_bytes(&mut sk)
+            .map_err(|_| CryptoError::InsufficientRandomness)?;
+        let pk = composite::public_key(&sk)?;
+        Ok((sk, pk))
+    }
+}
+
+/// Signature scheme 0xFE4D over `ciris_crypto::composite`: no ML-DSA or
+/// combination code of our own. openmls hands in the TLS-serialized
+/// `SignContent`; ciris-crypto signs its message representative
+/// `Prefix || Label || 0x00 || SHA-512(data)`.
+mod composite {
+    use ciris_crypto::composite::{CompositePublicKey, CompositeSigningKey};
+    use ciris_crypto::CryptoError as CcError;
+    use openmls_traits::types::CryptoError;
+
+    pub(super) use ciris_crypto::composite::{PUBLIC_KEY_LEN, SECRET_KEY_LEN, SIGNATURE_LEN};
+
+    fn signing_key(key: &[u8]) -> Result<CompositeSigningKey, CryptoError> {
+        if key.len() != SECRET_KEY_LEN {
+            return Err(CryptoError::InvalidLength);
+        }
+        CompositeSigningKey::from_bytes(key).map_err(|_| CryptoError::InvalidLength)
+    }
+
+    pub(super) fn public_key(key: &[u8]) -> Result<Vec<u8>, CryptoError> {
+        Ok(signing_key(key)?.public_key().as_bytes().to_vec())
+    }
+
+    pub(super) fn sign(data: &[u8], key: &[u8]) -> Result<Vec<u8>, CryptoError> {
+        signing_key(key)?
+            .sign(data)
+            .map_err(|_| CryptoError::SigningError)
+    }
+
+    pub(super) fn verify(data: &[u8], pk: &[u8], signature: &[u8]) -> Result<(), CryptoError> {
+        if pk.len() != PUBLIC_KEY_LEN || signature.len() != SIGNATURE_LEN {
+            return Err(CryptoError::InvalidLength);
+        }
+        // A key of the right length whose Ed25519 half is not a point
+        // cannot verify anything: refuse it as an invalid signature.
+        let pk = CompositePublicKey::from_bytes(pk).map_err(|_| CryptoError::InvalidSignature)?;
+        pk.verify(data, signature).map_err(|e| match e {
+            CcError::InvalidSignature { .. } => CryptoError::InvalidLength,
+            _ => CryptoError::InvalidSignature,
+        })
+    }
+}
+
 impl OpenMlsCrypto for CryptoProvider {
     fn supports(&self, ciphersuite: Ciphersuite) -> Result<(), CryptoError> {
         match ciphersuite.aead_algorithm() {
@@ -37,7 +95,7 @@ impl OpenMlsCrypto for CryptoProvider {
         }?;
 
         match ciphersuite.signature_algorithm() {
-            SignatureScheme::ED25519 => Ok(()),
+            SignatureScheme::ED25519 | SignatureScheme::MLDSA65_ED25519 => Ok(()),
             _ => Err(CryptoError::UnsupportedCiphersuite),
         }?;
 
@@ -58,6 +116,7 @@ impl OpenMlsCrypto for CryptoProvider {
             Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519,
             Ciphersuite::MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519,
             Ciphersuite::MLS_256_XWING_CHACHA20POLY1305_SHA256_Ed25519,
+            Ciphersuite::MLS_256_XWING_CHACHA20POLY1305_SHA256_MLDSA65ED25519,
             // TODO: enable
             //Ciphersuite::MLS_128_DHKEMP256_AES128GCM_SHA256_P256,
         ]
@@ -205,6 +264,9 @@ impl OpenMlsCrypto for CryptoProvider {
     }
 
     fn signature_key_gen(&self, alg: SignatureScheme) -> Result<(Vec<u8>, Vec<u8>), CryptoError> {
+        if matches!(alg, SignatureScheme::MLDSA65_ED25519) {
+            return self.composite_key_gen();
+        }
         if !matches!(alg, SignatureScheme::ED25519) {
             return Err(CryptoError::UnsupportedSignatureScheme);
         }
@@ -244,6 +306,9 @@ impl OpenMlsCrypto for CryptoProvider {
         pk: &[u8],
         signature: &[u8],
     ) -> Result<(), CryptoError> {
+        if matches!(alg, SignatureScheme::MLDSA65_ED25519) {
+            return composite::verify(data, pk, signature);
+        }
         if !matches!(alg, SignatureScheme::ED25519) {
             return Err(CryptoError::UnsupportedSignatureScheme);
         }
@@ -258,6 +323,9 @@ impl OpenMlsCrypto for CryptoProvider {
     }
 
     fn sign(&self, alg: SignatureScheme, data: &[u8], key: &[u8]) -> Result<Vec<u8>, CryptoError> {
+        if matches!(alg, SignatureScheme::MLDSA65_ED25519) {
+            return composite::sign(data, key);
+        }
         if !matches!(alg, SignatureScheme::ED25519) {
             return Err(CryptoError::UnsupportedSignatureScheme);
         }
