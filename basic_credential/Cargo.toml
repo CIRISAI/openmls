@@ -18,6 +18,9 @@ serde = "1.0"
 ed25519-dalek = { version = "2.0", features = ["rand_core"] }
 p256 = { version = "0.13" }
 rand = "0.8"
+# Composite ML-DSA-65 + Ed25519 (signature scheme 0xFE4D). The same source
+# string edge and the libcrux provider use, so the graph keeps one ciris-crypto.
+ciris-crypto = { git = "https://github.com/CIRISAI/CIRISVerify", tag = "v23.13.0", version = "23", default-features = false, features = ["composite"] }
 
 [features]
 clonable = []   # Make the keys clonable

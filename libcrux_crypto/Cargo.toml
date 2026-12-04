@@ -20,6 +20,12 @@ libcrux-traits = { version = "0.0.9" }
 openmls_traits = { version = "0.5.0" }
 openmls_memory_storage = { version = "0.5.0" }
 
+# Composite ML-DSA-65 + Ed25519 for signature scheme 0xFE4D (suite 0xF04D).
+# Named by EXACTLY the source edge names (CIRISVerify tag, default features
+# off): a different tag or a `rev` would be a second ciris-crypto package in
+# edge's graph. Moves with edge's ciris-crypto pin, never alone.
+ciris-crypto = { git = "https://github.com/CIRISAI/CIRISVerify", tag = "v23.13.0", version = "23", default-features = false, features = ["composite"] }
+
 rand = "0.9"
 tls_codec = { version = "0.4.2", features = ["derive", "serde", "mls"] }
 rand_chacha = "0.9"
