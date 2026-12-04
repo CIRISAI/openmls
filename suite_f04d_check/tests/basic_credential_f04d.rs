@@ -25,11 +25,11 @@ fn composite_key_pair_signs_and_round_trips() {
     kp.store(&store).unwrap();
     let back = SignatureKeyPair::read(&store, kp.public(), FE4D).expect("stored under 0xFE4D");
     assert_eq!(back.public(), kp.public());
-    assert_eq!(
-        back.sign(b"payload").unwrap(),
-        sig,
-        "deterministic, same seeds"
-    );
+    // The reloaded key signs for the same public key (no byte equality:
+    // the ML-DSA half may be hedged); its Ed25519 half is deterministic.
+    let again = back.sign(b"payload").unwrap();
+    pk.verify(b"payload", &again).unwrap();
+    assert_eq!(&again[3309..], &sig[3309..]);
     // The storage id carries the scheme: the same bytes under Ed25519 are another key.
     assert!(SignatureKeyPair::read(&store, kp.public(), SignatureScheme::ED25519).is_none());
 }

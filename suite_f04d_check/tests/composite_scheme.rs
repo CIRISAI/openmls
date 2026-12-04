@@ -103,9 +103,8 @@ fn rfc_known_answer() {
 
     // Signing from the vector's seed. Ed25519 is deterministic, so our
     // Ed25519 half equals the vector's byte for byte (this also pins M').
-    // The vector's ML-DSA half is hedged (RFC 10073 Appendix E), so our
-    // deterministic ML-DSA half never equals it; the whole signature must
-    // still verify under the vector's key.
+    // ML-DSA halves are not compared (the vector's is hedged); the whole
+    // signature must verify under the vector's key.
     let ours = c.sign(FE4D, &l.m, &l.sk).unwrap();
     assert_eq!(ours.len(), SIG_LEN);
     assert_eq!(&ours[MLDSA65_SIG_LEN..], &l.s[MLDSA65_SIG_LEN..]);
@@ -143,6 +142,28 @@ fn provider_equals_ciris_crypto() {
             .as_bytes()
             .as_slice(),
         pk.as_slice()
+    );
+}
+
+/// Records a property of Verify's signer at this pin, not of the suite:
+/// ciris-crypto v23.13.0 signs ML-DSA-65 deterministically
+/// (`sign_deterministic`), so two signatures over the same message are equal.
+/// The suite does not rely on it. If Verify moves to hedged signing this test
+/// fails by design and is then deleted; nothing else changes.
+#[test]
+fn verify_signer_is_deterministic_at_this_pin() {
+    let c = crypto();
+    let sk = kat_sk();
+    assert_eq!(
+        c.sign(FE4D, KAT_MSG, &sk).unwrap(),
+        c.sign(FE4D, KAT_MSG, &sk).unwrap()
+    );
+    assert_eq!(
+        c.sign(FE4D, KAT_MSG, &sk).unwrap(),
+        CompositeSigningKey::from_bytes(&sk)
+            .unwrap()
+            .sign(KAT_MSG)
+            .unwrap()
     );
 }
 
